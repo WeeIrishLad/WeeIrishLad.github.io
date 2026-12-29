@@ -18,6 +18,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 .box{position:absolute;background:var(--panel);border-radius:8px;padding:10px 14px;line-height:1.6}
 #stats{top:12px;left:max(16px,env(safe-area-inset-left,0px));min-width:150px;font-variant-numeric:tabular-nums}
 #help{bottom:12px;left:max(16px,env(safe-area-inset-left,0px));right:max(16px,env(safe-area-inset-right,0px))}
+#vr{position:absolute;left:50%;top:40%;transform:translateX(-50%);z-index:1;font-size:26px;padding:18px 36px;box-shadow:0 4px 14px rgba(0,0,0,.5)}
 #btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
 button{font:inherit;font-weight:600;background:var(--hot);color:#2a1600;border:0;border-radius:6px;padding:8px 14px;cursor:pointer;touch-action:none}
 #msg{color:var(--hot);min-height:1.6em}
@@ -32,13 +33,14 @@ button{font:inherit;font-weight:600;background:var(--hot);color:#2a1600;border:0
 @media (min-width:700px){#help{top:12px;bottom:auto;left:auto;max-width:330px}}
 </style>
 <canvas id="c"></canvas>
+<button id="vr">Enter VR</button>
 <div id="inv" hidden><h2>Inventory</h2><div id="have"></div><h2>Crafting</h2><div id="list"></div><p id="note" aria-live="polite"></p></div>
 <div class="box" id="stats"></div>
 <div class="box" id="help">
   <div id="keys"></div>
   <div id="msg" aria-live="polite"></div>
   <div id="btns">
-    <button id="vr">Enter VR</button><button id="mode">Play survival (F)</button><button id="home">My plot (H)</button>
+    <button id="mode">Play survival (F)</button><button id="home">My plot (H)</button>
     <button data-k="KeyW">Forward</button><button data-k="KeyS">Back</button>
     <button id="prev">Previous server</button><button id="next">Next server</button><button id="bag">Inventory (Y)</button><button id="piece">Piece (X)</button><button id="place">Place (V)</button><button id="remove">Remove (Z)</button><button id="use">Gather (R)</button><button id="fire">Campfire (C)</button>
   </div>
