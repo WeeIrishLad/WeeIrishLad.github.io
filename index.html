@@ -38,7 +38,7 @@ button{font:inherit;font-weight:600;background:var(--hot);color:#2a1600;border:0
   <div id="keys"></div>
   <div id="msg" aria-live="polite"></div>
   <div id="btns">
-    <button id="mode">Play survival (F)</button><button id="home">My plot (H)</button>
+    <button id="vr">Enter VR</button><button id="mode">Play survival (F)</button><button id="home">My plot (H)</button>
     <button data-k="KeyW">Forward</button><button data-k="KeyS">Back</button>
     <button id="prev">Previous server</button><button id="next">Next server</button><button id="bag">Inventory (Y)</button><button id="piece">Piece (X)</button><button id="place">Place (V)</button><button id="remove">Remove (Z)</button><button id="use">Gather (R)</button><button id="fire">Campfire (C)</button>
   </div>
@@ -185,7 +185,9 @@ function makeHand(side){const g=new THREE.Group();
   for(const i of [-1,1]){limb([i*.048,.01,-.07],[i*.058,.015,-.19],.043,fur);limb([i*.058,.015,-.19],[i*.06,-.02,-.235],.039,pad)}
   limb([-side*.08,-.01,.02],[-side*.18,.005,-.05],.042,fur);
   return g}
-const hands=[-1,1].map(side=>{const g=makeHand(side);g.userData.side=side;cam.add(g);return g});scene.add(cam);
+const hands=[-1,1].map(side=>{const g=makeHand(side);g.userData.side=side;cam.add(g);return g});
+// the camera sits in a rig so VR head tracking can move it around the player
+const rig=new THREE.Group();rig.add(cam);scene.add(rig);
 let swing=0,walk=0;
 function poseHands(dt,moving){swing=Math.max(0,swing-dt*3);if(moving)walk+=dt*9;
   const wide=Math.min(1,cam.aspect),low=innerWidth<700?-.14:-.3;
@@ -436,16 +438,85 @@ function controller(dt){
     if(hit(2))gather();if(hit(1))campfire();if(!free){if(hit(5))nextPiece();if(hit(4))place()}if(hit(9))setMode(!free);if(hit(8))goHome()}
   was=down}
 
-function resize(){renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);cam.aspect=canvas.clientWidth/canvas.clientHeight;cam.updateProjectionMatrix()}
+function resize(){if(renderer.xr.isPresenting)return;renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);cam.aspect=canvas.clientWidth/canvas.clientHeight;cam.updateProjectionMatrix()}
 // headset browsers start in survival; everything else starts in free cam
 const inHeadset=/OculusBrowser|Quest|Pico|Wolvic|VisionOS/i.test(navigator.userAgent);
 addEventListener('resize',resize);resize();setMode(!inHeadset);
 
+// ---- VR ----
+renderer.xr.enabled=true;renderer.xr.setFramebufferScaleFactor(.8);
+let vr=false,turn=0,lastHead=null,snapped=false,scrolled=false,vrWas={},hudAt=0;
+const grassCount=tufts.count;
+function panel(w,h,pw,ph){const c=document.createElement('canvas');c.width=w;c.height=h;const tex=new THREE.CanvasTexture(c);tex.minFilter=THREE.LinearFilter;tex.generateMipmaps=false;
+  const m=new THREE.Mesh(new THREE.PlaneGeometry(pw,ph),new THREE.MeshBasicMaterial({map:tex,transparent:true,depthTest:false,depthWrite:false,fog:false}));
+  m.renderOrder=10;m.visible=false;cam.add(m);return{m,g:c.getContext('2d'),tex,w,h,key:''}}
+const hud=panel(512,320,.42,.2625),bagUI=panel(1024,768,.9,.675);
+hud.m.position.set(-.28,-.24,-1);bagUI.m.position.set(0,-.02,-1.1);bagUI.m.renderOrder=11;
+function write(ui,lines){const key=JSON.stringify(lines);if(key===ui.key)return;ui.key=key;const g=ui.g;g.clearRect(0,0,ui.w,ui.h);
+  g.fillStyle='rgba(14,30,34,.82)';g.fillRect(0,0,ui.w,ui.h);g.textBaseline='top';g.font='600 34px system-ui';
+  let y=18;lines.forEach(([text,color])=>{g.fillStyle=color||'#f4efdc';g.fillText(text,24,y,ui.w-48);y+=48});ui.tex.needsUpdate=true}
+function drawVRPanels(){
+  const stats=$('stats').innerHTML.split('<br>').map(t=>[t]);if($('msg').textContent)stats.push([$('msg').textContent,'#ffb347']);
+  write(hud,stats);hud.m.visible=!isOpen();bagUI.m.visible=isOpen();if(!isOpen())return;
+  const list=actions();sel=(sel+list.length)%list.length;
+  const have=Object.keys(inv).filter(k=>inv[k]).map(k=>`${NAMES[k]} ${inv[k]}`).join(', ');
+  const start=Math.max(0,Math.min(sel-5,list.length-11));
+  write(bagUI,[['Inventory: '+(have||'empty'),'#ffb347'],['Right stick: choose.  Trigger: use.  B: close.'],
+    ...list.slice(start,start+11).map((a,i)=>[(start+i===sel?'> ':'   ')+a.text,start+i===sel?'#ffffff':a.ok?'#c9c4ae':'#6f7d7d']),
+    [$('note').textContent,'#ffb347']])}
+
+// gorilla hands follow the controllers
+[0,1].forEach(i=>{const grip=renderer.xr.getControllerGrip(i);rig.add(grip);
+  grip.addEventListener('connected',e=>{const h=hands.find(o=>o.userData.side===(e.data.handedness==='left'?-1:1));
+    grip.add(h);h.position.set(0,0,0);h.rotation.set(-.6,0,0)})});
+
+// Quest-style controller layout
+function vrControls(){
+  const s=renderer.xr.getSession();if(!s)return;
+  for(const src of s.inputSources){const g=src.gamepad,side=src.handedness;if(!g||side==='none')continue;
+    const down=g.buttons.map(b=>b.pressed),old=vrWas[side]||[],hit=i=>down[i]&&!old[i];
+    const ax=Math.abs(g.axes[2]||0)>.18?g.axes[2]:0,ay=Math.abs(g.axes[3]||0)>.18?g.axes[3]:0;
+    if(side==='right'){
+      if(hit(5))toggleInv();
+      else if(isOpen()){if(Math.abs(ay)<.4)scrolled=false;else if(!scrolled){scrolled=true;sel+=Math.sign(ay);drawInv()}
+        if(hit(0)||hit(4))pick()}
+      else{if(Math.abs(ax)<.4)snapped=false;else if(!snapped&&Math.abs(ax)>.7){snapped=true;turn-=Math.sign(ax)*Math.PI/6}
+        if(hit(0))gather();if(hit(1))removePiece();pad2.jump=!!down[4]}
+    }else if(!isOpen()){pad2.x=ax;pad2.y=-ay;pad2.run=!!down[3];
+      if(hit(0))place();if(hit(1))nextPiece();if(hit(4))campfire();if(hit(5))goHome()}
+    vrWas[side]=down}
+}
+
+// keep the player's body under the headset, including real-life steps
+function vrHead(xrFrame){
+  const pose=xrFrame&&xrFrame.getViewerPose(renderer.xr.getReferenceSpace());if(!pose)return null;
+  const p=pose.transform.position,o=pose.transform.orientation;
+  const e=new THREE.Euler().setFromQuaternion(new THREE.Quaternion(o.x,o.y,o.z,o.w),'YXZ');
+  yaw=turn+e.y;pitch=e.x;
+  const c=Math.cos(turn),sn=Math.sin(turn);
+  if(lastHead){const dx=p.x-lastHead.x,dz=p.z-lastHead.z,nx=body.x+c*dx+sn*dz,nz=body.z-sn*dx+c*dz;
+    if(!blocked(nx,nz)){body.x=nx;body.z=nz}}
+  lastHead={x:p.x,z:p.z};
+  return{x:c*p.x+sn*p.z,z:-sn*p.x+c*p.z}
+}
+
+renderer.xr.addEventListener('sessionstart',()=>{vr=true;turn=yaw;lastHead=null;vrWas={};setMode(false);
+  sun.castShadow=false;tufts.count=Math.min(grassCount,12000);$('vr').textContent='Exit VR'});
+renderer.xr.addEventListener('sessionend',()=>{vr=false;pitch=0;sun.castShadow=true;tufts.count=grassCount;
+  hud.m.visible=bagUI.m.visible=false;rig.position.set(0,0,0);rig.rotation.set(0,0,0);cam.position.set(body.x,body.y+1.6,body.z);
+  hands.forEach(h=>cam.add(h));$('vr').textContent='Enter VR';resize()});
+$('vr').onclick=async e=>{e.target.blur();
+  if(renderer.xr.isPresenting)return renderer.xr.getSession().end();
+  if(!navigator.xr)return say('VR needs a headset browser, opened on an https address.');
+  try{if(!await navigator.xr.isSessionSupported('immersive-vr'))return say('No VR headset found.');
+    const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor']});
+    await renderer.xr.setSession(s)}catch(err){say('Could not start VR: '+err.message)}};
+
 const P=h=>new THREE.Color(h);
 const nTop=P(0x02040f),dTop=P(0x2f6fc4),nLow=P(0x0b1228),dLow=P(0xb9d6ea),dusk=P(0xf08a4b),sky=new THREE.Color();
 let last=performance.now();
-function frame(now){
-  const dt=Math.min(.05,(now-last)/1000);last=now;time+=dt;
+function frame(now,xrFrame){
+  const dt=Math.max(0,Math.min(.05,(now-last)/1000));last=now;time+=dt;
   const cycle=(time/360+.15)%1,night=cycle>.5,light=Math.max(0,Math.min(1,Math.sin(cycle*Math.PI*2)*3+.5));
   const a=cycle*6.283,elev=Math.sin(a),set=Math.max(0,1-Math.abs(elev)*3.5);
   sky.copy(nLow).lerp(dLow,light).lerp(dusk,set*.7);scene.fog.color.copy(sky);
@@ -455,10 +526,11 @@ function frame(now){
   clouds.position.x=(time*1.5+400)%800-400;ripples.offset.set(time*.004,time*.002);sea.position.y=Math.sin(time*.8)*.08;
   hemi.intensity=.2+.4*light;sun.intensity=1.1*light;sun.color.setHex(0xfff3df).lerp(dusk,set);
   controller(dt);
+  let head=null;if(vr){vrControls();head=vrHead(xrFrame)}
   const k=c=>keys[c]?1:0;
   let f=k('KeyW')-k('KeyS')+pad2.y,r=k('KeyD')-k('KeyA')+pad2.x;const n=Math.max(1,Math.hypot(f,r));f/=n;r/=n;
   const fast=keys.ShiftLeft||keys.ShiftRight||pad2.run, sin=Math.sin(yaw),cos=Math.cos(yaw);
-  cam.rotation.set(pitch,yaw,0);
+  if(!vr)cam.rotation.set(pitch,yaw,0);
   if(free){const v=(fast?50:16)*dt,cp=Math.cos(pitch);
     cam.position.x+=(-sin*cp*f+cos*r)*v;cam.position.z+=(-cos*cp*f-sin*r)*v;
     cam.position.y+=(Math.sin(pitch)*f+k('KeyE')-k('KeyQ')+pad2.up)*v;
@@ -470,7 +542,8 @@ function frame(now){
     const ground=Math.max(height(body.x,body.z),-1.2);
     vy-=18*dt;body.y+=vy*dt;
     if(body.y<=ground){body.y=ground;vy=keys.Space||pad2.jump?7:0}
-    cam.position.set(body.x,body.y+1.6,body.z);
+    if(!vr)cam.position.set(body.x,body.y+1.6,body.z);
+    else if(head){rig.position.set(body.x-head.x,body.y,body.z-head.z);rig.rotation.y=turn}
     const warm=!night||roofs.some(b=>Math.abs(b[0]-body.x)<1.6&&Math.abs(b[2]-body.z)<1.6)||time<torchUntil||fires.some(o=>Math.hypot(o.x-body.x,o.z-body.z)<6);
     hunger=Math.max(0,hunger-.35*dt);
     if(!hunger)health-=2*dt;if(!warm)health-=dt;if(body.y<-.8)health-=15*dt;
@@ -481,17 +554,19 @@ function frame(now){
   players(dt);preview();
   myModel.visible=free;
   if(free){myModel.position.set(body.x,body.y,body.z);myModel.rotation.y=body.ry}else body.ry=yaw;
-  poseHands(dt,!free&&(f||r));
+  if(!vr)poseHands(dt,!free&&(f||r));
   if(time>msgUntil)$('msg').textContent='';
   $('stats').innerHTML=`Health ${Math.ceil(health)}<br>Food ${Math.ceil(hunger)}<br>Wood ${inv.wood}, stone ${inv.stone}<br>${plotDoc?`Server ${view+1}${view===server?' (home)':''}<br>${room?`${1+others.size}/8 online`:'Connecting…'}<br>`:'Single player<br>'}${night?'Night, stay by a fire':'Day'}`;
-  dome.position.copy(cam.position);stars.position.copy(cam.position);
-  sun.target.position.set(cam.position.x,0,cam.position.z);
+  const eye=vr?new THREE.Vector3(body.x,body.y+1.6,body.z):cam.position;
+  if(vr&&time-hudAt>.1){hudAt=time;drawVRPanels()}
+  dome.position.copy(eye);stars.position.copy(eye);
+  sun.target.position.set(eye.x,0,eye.z);
   sun.position.copy(sun.target.position).addScaledVector(skyU.sunDir.value,200);
-  fires.forEach(o=>{o.flame.scale.y=.9+Math.random()*.25;o.d=(o.x-cam.position.x)**2+(o.z-cam.position.z)**2});
+  fires.forEach(o=>{o.flame.scale.y=.9+Math.random()*.25;o.d=(o.x-eye.x)**2+(o.z-eye.z)**2});
   fires.sort((a,b)=>a.d-b.d);lamps.forEach((l,i)=>{const o=fires[i];l.intensity=o?1.8+Math.random()*.5:0;if(o)l.position.set(o.x,o.h+1.2,o.z)});
-  renderer.render(scene,cam);requestAnimationFrame(frame);
+  renderer.render(scene,cam);
 }
-requestAnimationFrame(frame);
+renderer.setAnimationLoop(frame);
 if(window.claude&&claude.use)online();else{claim(0);refresh()}
 </script>
 
