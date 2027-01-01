@@ -255,6 +255,141 @@ function updateEffects(dt){
   rainGeo.attributes.position.needsUpdate = true;
 }
 
+// ---------- maps ----------
+// every map is the same size, so walls, physics and blood work everywhere
+function collect(from){
+  const g = new THREE.Group();
+  from.filter(o => !o.isHemisphereLight && !o.isDirectionalLight && o!==rig && !drops.some(d => d.m===o))
+    .forEach(o => g.add(o));
+  scene.add(g); return g;
+}
+const alleyGroup = collect([...scene.children]);
+const cube = (x,y,z,w,h,d) => new THREE.Box3().setFromCenterAndSize(V(x,y,z), V(w,h,d));
+const surfaceMat = (rx,ry,rough,paint) => new THREE.MeshStandardMaterial({map:texture(rx,ry,paint), roughness:rough});
+const tiles = (rx,ry,base,grout,n,rough=.35) => surfaceMat(rx,ry,rough, c => {
+  c.fillStyle = grout; c.fillRect(0,0,512,512);
+  for(let i=0;i<n;i++) for(let j=0;j<n;j++){ c.fillStyle = base; c.fillRect(i*512/n+3, j*512/n+3, 512/n-6, 512/n-6); }
+  grain(c, 5000, .08);
+});
+const planks = (rx,ry,colour) => surfaceMat(rx,ry,.5, c => {
+  c.fillStyle = colour; c.fillRect(0,0,512,512);
+  for(let i=0;i<8;i++){
+    c.fillStyle = `rgba(0,0,0,${Math.random()*.25})`; c.fillRect(i*64,0,62,512);
+    c.fillStyle = '#0006'; c.fillRect(i*64,0,3,512); c.fillRect(i*64, Math.random()*512, 64, 3);
+  }
+  grain(c, 7000, .1);
+});
+const concrete = (rx,ry,colour) => surfaceMat(rx,ry,.85, c => {
+  c.fillStyle = colour; c.fillRect(0,0,512,512); grain(c, 16000, .12);
+});
+function room(floor, side, end, roof){
+  box(10,.1,22,floor,0,-.05,0);
+  box(.4,5,22,side,-4.8,2.5,0); box(.4,5,22,side,4.8,2.5,0);
+  box(10,5,.4,end,0,2.5,-11); box(10,5,.4,end,0,2.5,11);
+  box(10,.1,22,roof,0,5.05,0);
+}
+function lamps(colour, power, spots){
+  for(const [x,y,z] of spots){
+    const l = new THREE.PointLight(colour, power, 12); l.position.set(x,y,z); scene.add(l);
+    box(.5,.05,.18, new THREE.MeshBasicMaterial({color:colour}), x,y+.15,z);
+  }
+}
+function banner(text, colour, back, x,y,z, turnY, w=2.6){
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w,.7), new THREE.MeshStandardMaterial({roughness:.6,
+    map:texture(1,1, c => {
+      c.fillStyle = back; c.fillRect(0,0,512,512); c.fillStyle = colour; c.textAlign = 'center';
+      c.font = 'bold 76px sans-serif'; c.scale(1,w/.7); c.fillText(text, 256, 256/(w/.7)+26, 480);
+    })}));
+  m.position.set(x,y,z); m.rotation.y = turnY; scene.add(m);
+}
+function build(name, sky, solids, make){
+  const before = scene.children.length;
+  make();
+  const group = collect(scene.children.slice(before)); group.visible = false;
+  return {name, sky, solids, group};
+}
+const darkMetal = mat(0x2c3035,.4,.8);
+const MAPS = [
+  {name:'Back Alley', sky:0x10121a, group:alleyGroup, solids:[cube(-3.9,.55,-5,1.7,1.2,1), cube(3.9,.45,2,.9,.9,.9),
+    cube(3.9,1.2,2,.6,.6,.6), cube(-4,.5,4,.74,1,.74), cube(-3.9,.5,4.8,.74,1,.74), cube(4.1,.5,-9,.74,1,.74)]},
+
+  build('Boxing Gym', 0x1a1410, [], () => {
+    room(planks(4,8,'#8a5a32'), sideWall, endWall, concrete(2,4,'#25221f'));
+    box(5,.03,6, concrete(2,2,'#3d5f8a'), 0,.005,0);
+    for(const x of [-2.5,2.5]) for(const z of [-3,3]){
+      cyl(.07,1.5,darkMetal,x,.75,z); box(.22,.3,.22, mat(x*z>0 ? 0xa32020 : 0x1f3f9a), x,1.2,z);
+    }
+    for(const y of [.55,.9,1.25]) for(const s of [-1,1]){
+      box(.035,.035,6, mat(0xd8d2c4), s*2.5,y,0);
+      if(s<0) box(5,.035,.035, mat(0xd8d2c4), 0,y,-3);   // open on your side
+    }
+    for(const z of [-7,-4.5,5,7.5]) for(const s of [-1,1]){
+      cyl(.22,1.1, mat(0x6e1b17,.6), s*4,1.3,z); cyl(.015,3.2,darkMetal,s*4,3.4,z);
+    }
+    banner('CHAMPIONS GYM','#ffd24a','#141414', 0,3.2,-10.78, 0, 4);
+    lamps(0xfff0d0, 22, [[0,4.5,-6],[0,4.5,0],[0,4.5,6]]);
+  }),
+
+  build('Subway Station', 0x0c1012, [cube(-2.8,1.5,-5,.5,3,.5), cube(-2.8,1.5,2,.5,3,.5)], () => {
+    const wall = tiles(22,10,'#d8ddd6','#6f746f',4,.2);
+    room(tiles(6,13,'#55585c','#2b2d30',3,.55), wall, wall, concrete(2,4,'#1c1e20'));
+    box(1.7,.012,21.6, concrete(1,8,'#17140f'), 3.65,.002,0);
+    for(const x of [3.3,4.1]) box(.07,.05,21.6,darkMetal,x,.03,0);
+    for(let z=-10.5; z<=10.5; z+=.6) box(1.3,.02,.18, mat(0x3a2b1c,.9), 3.7,.012,z);
+    box(.25,.015,21.6, mat(0xe0b020,.6), 2.65,.004,0);
+    for(const z of [-5,2,8]){
+      box(.5,5,.5, tiles(1,8,'#2f6a5c','#c9cfc7',2,.25), -2.8,2.5,z);
+    }
+    for(const z of [-8,-1,6]){
+      box(.5,.08,2,planks(1,1,'#6b4a2a'), -4.25,.5,z); box(.08,.5,2,planks(1,1,'#6b4a2a'), -4.52,.85,z);
+      for(const d of [-.8,.8]) box(.4,.5,.08,darkMetal,-4.25,.25,z+d);
+    }
+    for(const [x,turn] of [[-4.58,Math.PI/2],[4.58,-Math.PI/2]]){
+      box(.03,.25,21.6, mat(0x1f4fa0,.3), x,1.9,0);
+      banner('CENTRAL STATION','#ffffff','#15233f', x,2.6,-3, turn);
+    }
+    lamps(0xe8f4ff, 20, [[0,4.4,-7],[0,4.4,0],[0,4.4,7]]);
+  }),
+
+  build('Parking Garage', 0x101010, [cube(-3.7,.65,-5,1.6,1.3,3), cube(3.7,.65,4,1.6,1.3,3)], () => {
+    const wall = concrete(5,2,'#7c7c76');
+    room(concrete(3,7,'#4a4a48'), wall, wall, concrete(3,6,'#45453f'));
+    for(let z=-9; z<=9; z+=3) for(const s of [-1,1]) box(1.9,.008,.1, mat(0xd8d8d0,.6), s*3.6,.004,z);
+    for(const [x,z,colour] of [[-3.7,-5,0x8a1414],[3.7,4,0x14386a],[3.7,-8,0x9a9ea4],[-3.7,7.5,0x17181b]]){
+      const paint = mat(colour,.2,.7);
+      box(1.5,.55,3,paint,x,.6,z); box(1.35,.5,1.5,paint,x,1.1,z-.2);
+      box(1.37,.34,1.35, mat(0x11161c,.05,.9), x,1.13,z-.2);
+      for(const dx of [-.72,.72]) for(const dz of [-1,1])
+        cyl(.3,.22, mat(0x0c0c0d,.8), x+dx,.3,z+dz).rotation.z = Math.PI/2;
+      for(const dx of [-.5,.5]) box(.25,.1,.03, new THREE.MeshBasicMaterial({color:0xff3322}), x+dx,.65,z+1.51);
+    }
+    for(const x of [-2,2]) for(const z of [-2,8]){
+      box(.4,5,.4,wall,x*1.9,2.5,z); box(.42,.8,.42, mat(0xd9a916,.6), x*1.9,.4,z);
+    }
+    banner('LEVEL B2','#111111','#d9a916', 0,3,-10.78, 0);
+    lamps(0xd8ffd8, 16, [[0,4.4,-7],[0,4.4,0],[0,4.4,7]]);
+  }),
+
+  build('Dojo', 0x1c140c, [], () => {
+    const screen = surfaceMat(6,2,.95, c => {
+      c.fillStyle = '#e4d9bd'; c.fillRect(0,0,512,512); grain(c,8000,.08);
+      c.strokeStyle = '#4a2f1a'; c.lineWidth = 22; c.strokeRect(0,0,512,512);
+      c.lineWidth = 8; for(let i=1;i<4;i++){ c.strokeRect(i*128,0,0,512); c.strokeRect(0,i*128,512,0); }
+    });
+    const wood = planks(1,4,'#5a3a1e');
+    room(planks(4,8,'#b08a52'), screen, screen, wood);
+    box(6,.015,9, tiles(3,5,'#8d8a4e','#33301c',1,.95), 0,.002,0);
+    for(let z=-9; z<=9; z+=4.5) for(const s of [-1,1]) box(.14,5,.14,wood,s*4.52,2.5,z);
+    for(const y of [1,3.6]) for(const s of [-1,1]) box(.08,.12,21.6,wood,s*4.55,y,0);
+    for(const z of [-6,0,6]) for(const s of [-1,1]){
+      cyl(.2,.45, new THREE.MeshBasicMaterial({color:0xff9a3c}), s*3.6,3.4,z); cyl(.01,1.4,darkMetal,s*3.6,4.3,z);
+    }
+    banner('DISCIPLINE','#1a1008','#d8c9a0', 0,3.1,-10.78, 0);
+    lamps(0xffd29a, 18, [[0,4.4,-6],[0,4.4,0],[0,4.4,6]]);
+  })
+];
+let map = MAPS[0];
+
 // ---------- sound ----------
 let audio;
 function sfx(freq, dur, type='square', vol=.2){
@@ -510,9 +645,6 @@ const shards = Array.from({length:60}, () => {
   m.visible = false; scene.add(m); return {m, v:V()};
 });
 let shardN = 0;
-const SOLIDS = [[-3.9,.55,-5,1.7,1.2,1],[3.9,.45,2,.9,.9,.9],[3.9,1.2,2,.6,.6,.6],
-  [-4,.5,4,.74,1,.74],[-3.9,.5,4.8,.74,1,.74],[4.1,.5,-9,.74,1,.74]]
-  .map(([x,y,z,w,h,d]) => new THREE.Box3().setFromCenterAndSize(V(x,y,z), V(w,h,d)));
 function smash(p){
   p.broken = true; p.power = 2.2; p.len = .2;
   p.bits.whole.visible = false; p.bits.broken.visible = true;
@@ -527,13 +659,13 @@ function smash(p){
   thud(.4); say('SMASH!', .8); if(p.held) buzz(p.held,1,90);
 }
 function checkBottle(p){
-  if(p.kind!=='bottle' || p.broken) return;
+  if(p.kind!=='bottle' || p.broken || p.stuck) return;
   p.mesh.updateMatrixWorld(true);
   const body = p.mesh.localToWorld(V(0,.18,0));
   const swung = p.held && p.prevHeld===p.held && Math.max(p.tipVel.length(), p.held.vel.length()) > 1.6;
   const thrown = !p.held && p.thrown && p.prevFlying && p.prevSpeed > 2.5;
   if((swung || thrown) && (body.y < .09 || Math.abs(body.x) > 4.52 || Math.abs(body.z) > 10.72
-      || SOLIDS.some(b => b.distanceToPoint(body) < .05)
+      || map.solids.some(b => b.distanceToPoint(body) < .05)
       || enemies.some(e => Object.values(e.pts).some(q => q.p.distanceTo(body) < q.r+.06)))) smash(p);
   if(!p.flying && !p.held) p.thrown = false;   // a bottle that was only dropped or spawned stays whole
   p.prevHeld = p.held; p.prevFlying = p.flying; p.prevSpeed = p.vel.length();
@@ -564,31 +696,62 @@ function spawnProps(){
   makeProp('bat',-3,1); makeProp('pipe',3,-3); makeProp('bottle',-2,-4);
   makeProp('bottle',2.5,4); makeProp('bottle',0,-7);
 }
+// where on a weapon your hand is: returns the spot (in the weapon's space) and how far off it is
+function gripSpot(p, at_){
+  p.mesh.updateMatrixWorld(true);
+  const local = p.mesh.worldToLocal(at_.clone()), G = WEAPONS[p.kind].gun;
+  const line = G ? new THREE.Line3(V(0,.045,-G.muzzle), V(0,.045,.06))
+                 : new THREE.Line3(V(0,-.1,0), V(0,p.len+.06,0));
+  const spot = line.closestPointToPoint(local, true, V());
+  let d = spot.distanceTo(local);
+  // the proper handle of a gun counts as zero offset, so it can fire
+  if(G && new THREE.Line3(V(0,-.09,.04), V(0,.02,0)).closestPointToPoint(local, true, V()).distanceTo(local) < Math.max(.07, d)){
+    d = Math.min(d, .05); spot.set(0,0,0);
+  }
+  return {spot, d};
+}
 function grab(h){
   if(h.held || h.body || h.rack || reloadGrab(h)) return;
-  let best = null, bd = 1.1;   // generous reach so you can pick things off the floor
+  // touching a weapon: hold it right there
+  let best = null, bd = .14, spot = null;
   for(const p of props){
-    const d = p.mesh.position.distanceTo(h.pos);
-    if(!p.held && d < bd){ best = p; bd = d; }
+    if(p.held || p.kind==='knuckles') continue;
+    const g = gripSpot(p, h.pos);
+    if(g.d < bd){ best = p; bd = g.d; spot = g.spot; }
   }
-  if(best){ h.held = best; best.held = h; best.flying = false; buzz(h,.4,30); return; }
-  // no weapon in reach, so grab hold of a body
-  let part = null, near = .1;   // how far from the skin you can grab
-  for(const e of enemies) for(const k in e.pts){
-    const q = e.pts[k], size = k==='head' ? .125*e.s : q.r;
-    const d = q.p.distanceTo(h.pos) - size;
-    if(d < near){ near = d; part = {e, q, size}; }
+  const take = (p, at_) => {
+    if(p.stuck) pullOut(p);
+    h.held = p; p.held = h; p.flying = false; p.gripAt = at_; buzz(h,.4,30);
+  };
+  if(best) return take(best, spot);
+  // then try a body: anywhere along a limb, the chest or the head
+  let part = null, near = .11;   // how far from the skin you can grab
+  for(const e of enemies){
+    const head_ = e.pts.head;
+    const pieces = [...e.bones, {a:head_, b:head_, r:.115*e.s}];
+    for(const piece of pieces){
+      const {a, b, r} = piece;
+      const on = new THREE.Line3(a.p, b.p), t = a===b ? 0 : on.closestPointToPointParameter(h.pos, true);
+      const centre = a.p.clone().lerp(b.p, t), d = centre.distanceTo(h.pos) - r;
+      if(d < near){ near = d; part = {e, a, b, t, r, centre, q:t<.5 ? a : b}; }
+    }
   }
   if(part){
     // keep your hand on the outside, never sunk into the middle
-    const out = part.q.p.clone().sub(h.pos);
+    const out = part.centre.sub(h.pos);
     if(out.lengthSq() < 1e-6) camera.getWorldDirection(out);
-    part.offset = out.setLength(part.size + .025);
-  }
-  if(part){
+    part.offset = out.setLength(part.r + .025);
     h.body = part; buzz(h,.6,50);
     if(part.e.state!=='ko'){ part.e.state = 'down'; part.e.t = 0; }
+    return;
   }
+  // nothing touched: pick up the nearest weapon off the ground by its handle
+  let far = null, fd = 1.1;
+  for(const p of props){
+    const d = p.mesh.position.distanceTo(h.pos);
+    if(!p.held && !p.stuck && d < fd){ far = p; fd = d; }
+  }
+  if(far) take(far, V());
 }
 function release(h){
   h.body = null;
@@ -757,7 +920,7 @@ function spawnEnemy(x,z,boss){
     const m = part(group, shape ? limb(shape,s) : new THREE.CylinderGeometry(rb*s,ra*s,1,20,1,true), colours[c]);
     // rounded ends so the joints have no gaps
     const ja = part(group, ball(ra*s), colours[c]), jb = part(group, ball(rb*s), colours[c]);
-    return {m, ja, jb, a:pts[a], b:pts[b]};
+    return {m, ja, jb, a:pts[a], b:pts[b], r:(a==='neck' && b==='hip' ? .13 : a==='ls' ? .07 : (ra+rb)/2+.008)*s};
   });
   const torso = new THREE.Group(); group.add(torso);
   const chestSkin = skin.clone(); chestSkin.vertexColors = true;
@@ -917,7 +1080,7 @@ function updateEnemy(e, dt){
   const k_ = timeScale, step = dt*k_;
   e.hitCd[0] -= dt; e.hitCd[1] -= dt; e.stagger -= step; e.t += step;
   if(e.state === 'ko'){
-    if(!hands.some(h => h.body?.e===e)) e.down += step;
+    if(!hands.some(h => h.body?.e===e) && !props.some(p => p.stuck?.e===e)) e.down += step;
   } else {
     const dx = head.x-e.x, dz = head.z-e.z, dist = Math.hypot(dx,dz) || 1;
     e.yaw = Math.atan2(dx,dz);
@@ -985,7 +1148,12 @@ function updateEnemy(e, dt){
   }
   const grips = hands.filter(h => h.body?.e===e);
   for(let n=0;n<(limp?6:3);n++){
-    for(const h of grips) h.body.q.p.copy(h.pos).add(h.body.offset);
+    for(const h of grips){
+      const {a, b, t, offset} = h.body;
+      if(a===b){ a.p.copy(h.pos).add(offset); continue; }
+      const err = h.pos.clone().add(offset).sub(a.p.clone().lerp(b.p, t)), w = (1-t)**2 + t*t;
+      a.p.addScaledVector(err, (1-t)/w); b.p.addScaledVector(err, t/w);
+    }
     if(limp) for(const L of e.limits){
       tmp.subVectors(L.b.p, L.a.p);
       const d = tmp.length() || .001;
@@ -1362,7 +1530,7 @@ const cutMats = Array.from({length:2}, () => markMat(c => {
 }));
 const marker = new THREE.Raycaster();
 // wrap a mark onto the skin at the spot that was hit
-function addMark(e, mesh, parent, centre, point, material, size){
+function addMark(e, mesh, parent, centre, point, material, size, along){
   mesh.updateWorldMatrix(true, false);
   const out = point.clone().sub(centre).normalize();
   marker.set(centre.clone().addScaledVector(out, .5), out.clone().negate());
@@ -1371,7 +1539,11 @@ function addMark(e, mesh, parent, centre, point, material, size){
   const normal = hit.face.normal.clone().transformDirection(mesh.matrixWorld);
   const aimAt = new THREE.Object3D();
   aimAt.position.copy(hit.point); aimAt.lookAt(hit.point.clone().add(normal)); aimAt.rotateZ(Math.random()*6);
-  const geo = new DecalGeometry(mesh, hit.point, aimAt.rotation, V(size, size, size*.7));
+  if(along){
+    const x = along.clone().addScaledVector(normal, -along.dot(normal)).normalize();
+    aimAt.rotation.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, normal.clone().cross(x), normal));
+  }
+  const geo = new DecalGeometry(mesh, hit.point, aimAt.rotation, V(size, along ? size*.16 : size, along ? .05 : size*.7));
   parent.updateWorldMatrix(true, false);
   geo.applyMatrix4(parent.matrixWorld.clone().invert());
   const mark = new THREE.Mesh(geo, material);
@@ -1510,7 +1682,7 @@ function reloadGrab(h){
   else if(head.y - h.pos.y > .5 && Math.hypot(h.pos.x-head.x, h.pos.z-head.z) < .45)
     m = newMag(p.kind, 0, 0);   // fresh one from your hip
   if(!m) return false;
-  m.held = h; m.flying = false; h.held = m; buzz(h,.4,30); return true;
+  m.held = h; m.flying = false; h.held = m; m.gripAt = null; buzz(h,.4,30); return true;
 }
 // desktop: press R to do the next step
 function reloadStep(){
@@ -1521,9 +1693,31 @@ function reloadStep(){
   else if(G.rack && !p.chamber && p.mag>0){ rackGun(p); p.kick = .15; say('Ready'); }
   else { ejectMag(p); say('Mag out'); }
 }
+// blood thrown out of the far side, onto whatever is behind them
+function exitSpatter(entry, dir, headshot, pellets){
+  const out = entry.clone().addScaledVector(dir, headshot ? .2 : .25);
+  const count = Math.ceil((headshot ? 30 : 20)/Math.sqrt(pellets));
+  for(let i=0;i<count;i++){
+    const v = V(Math.random()-.5, Math.random()-.4, Math.random()-.5).multiplyScalar(1.6)
+      .addScaledVector(dir, 1.5+Math.random()*3);
+    drop(out, v, .25+Math.random()*.8);
+  }
+  // find the wall or floor in line behind, if it is close enough to get hit
+  let t = 2.5, turn = null;
+  const tx = (Math.sign(dir.x)*4.585 - out.x)/dir.x, tz = (Math.sign(dir.z)*10.785 - out.z)/dir.z,
+        ty = dir.y < 0 ? (.008 - out.y)/dir.y : Infinity;
+  if(tx > 0 && tx < t){ t = tx; turn = -Math.sign(dir.x)*Math.PI/2; }
+  if(tz > 0 && tz < t){ t = tz; turn = dir.z>0 ? Math.PI : .001; }
+  if(ty > 0 && ty < t){ t = ty; turn = 0; }
+  if(turn===null) return;
+  const spot = out.clone().addScaledVector(dir, t);
+  stain(spot, (headshot ? .34 : .22)/Math.sqrt(pellets) + Math.random()*.08, turn);
+  if(turn && Math.random() < 1.5/pellets) runDown(spot, turn);
+}
 function fire(h){
   const p = h.held, G = p && WEAPONS[p.kind].gun;
   if(!G || p.cool > 0 || player.dead) return;
+  if(p.gripAt && p.gripAt.lengthSq() > .001){ say('HOLD IT BY THE GRIP', 1); return; }
   if(!p.chamber){
     click(800); say(p.mag===null ? 'NO MAG' : p.mag===0 ? 'EMPTY' : 'PULL BACK THE TOP', 1);
     return;
@@ -1557,8 +1751,10 @@ function fire(h){
     if(k==='head'){ react(e, dir.clone().multiplyScalar(5), 5, false); addMark(e, e.skull, e.face, e.head.getWorldPosition(V()), end, holeMat, .03); }
     else if(k==='neck' || k==='hip') addMark(e, e.torso.children[0], e.torso,
       new THREE.Line3(e.pts.hip.p, e.pts.neck.p).closestPointToPoint(end, true, V()), end, holeMat, .035);
-    if(blood) for(let i=0;i<6;i++) drop(end, V(Math.random()-.5, Math.random()-.3, Math.random()-.5)
-      .addScaledVector(dir, Math.random()), .3+Math.random()*.6);
+    if(blood){
+      for(let i=0;i<3;i++) drop(end, V(Math.random()-.5, Math.random()-.3, Math.random()-.5), .3+Math.random()*.4);
+      exitSpatter(end, dir, k==='head', G.pellets);
+    }
   }
   flashBall.position.copy(muzzle); flashBall.visible = true; flashT = .05;
   thud(1); sfx(900,.1,'sawtooth',.25); buzz(h,1,90);
@@ -1717,6 +1913,113 @@ function updateSmears(){
     h.last = s.point; h.wet = Math.max(0, h.wet - d*.3);   // runs out as you drag
   }
 }
+// ---------- blades that stay in ----------
+const stabRay = new THREE.Raycaster();
+const isBlade = p => p.broken || !!WEAPONS[p.kind].sharp;
+// which part of the body a mesh belongs to, so the blade can ride along with it
+function anchorOf(e, o){
+  for(let x=o; x && x!==e.group; x=x.parent){
+    if(x===e.head) return {obj:e.head, key:'head'};
+    if(x===e.torso) return {obj:e.torso, key:'neck'};
+    const b = e.bones.find(b => b.m===x || b.ja===x || b.jb===x);
+    if(b) return {obj:b.m, key:Object.keys(e.pts).find(k => e.pts[k]===b.b)};
+  }
+  return null;
+}
+function checkStab(p){
+  if(p.stuck || !isBlade(p)) return;
+  const h = p.held, thrown = !h && p.flying && p.thrown && p.vel.length() > 2.5;
+  if(!h && !thrown) return;
+  p.mesh.updateMatrixWorld(true);
+  const axis = thrown ? p.vel.clone().normalize() : V(0,1,0).applyQuaternion(p.mesh.quaternion);
+  // a held blade has to be thrust point first, not just swung
+  if(h){ const push = h.vel.dot(axis); if(push < .9 || push < h.vel.length()*.4) return; }
+  const tip = thrown ? p.mesh.position.clone().addScaledVector(axis, p.len) : p.mesh.localToWorld(V(0,p.len,0));
+  stabRay.set(tip.clone().addScaledVector(axis, -.22), axis); stabRay.far = .25;
+  for(const e of enemies){
+    if(e.pts.hip.p.distanceTo(tip) > 1.4 && e.pts.head.p.distanceTo(tip) > .5) continue;
+    e.group.updateMatrixWorld(true);
+    for(const hit of stabRay.intersectObject(e.group, true)){
+      const a = anchorOf(e, hit.object);
+      if(!a) continue;
+      if(h){ h.held = null; p.held = null; buzz(h,.9,100); }
+      p.flying = p.thrown = false;
+      p.mesh.quaternion.setFromUnitVectors(UP, axis);
+      p.mesh.position.copy(hit.point).addScaledVector(axis, .065-p.len);
+      const back = a.obj.quaternion.clone().invert();
+      p.stuck = {e, obj:a.obj, drip:1.5,
+        pos:p.mesh.position.clone().sub(a.obj.position).applyQuaternion(back),
+        rot:back.multiply(p.mesh.quaternion.clone()),
+        wound:hit.point.clone().sub(a.obj.position).applyQuaternion(a.obj.quaternion.clone().invert())};
+      damage(e, a.key, 18, V(), 'STABBED!');
+      if(blood) for(let i=0;i<6;i++) drop(hit.point, V(Math.random()-.5, Math.random()*.5, Math.random()-.5), .3+Math.random()*.5);
+      return;
+    }
+  }
+}
+function followStuck(p, dt){
+  const s = p.stuck;
+  if(!s) return;
+  if(!enemies.includes(s.e)){ p.stuck = null; p.flying = true; p.vel.set(0,0,0); return; }   // body gone, blade drops
+  p.mesh.position.copy(s.pos).applyQuaternion(s.obj.quaternion).add(s.obj.position);
+  p.mesh.quaternion.copy(s.obj.quaternion).multiply(s.rot);
+  s.drip -= dt;
+  if(blood && s.drip > 0 && Math.random() < dt*6)
+    drop(s.wound.clone().applyQuaternion(s.obj.quaternion).add(s.obj.position), V(0,-.1,0), .5);
+}
+function pullOut(p){
+  const s = p.stuck; p.stuck = null;
+  const wound = s.wound.clone().applyQuaternion(s.obj.quaternion).add(s.obj.position);
+  const onHead = s.obj===s.e.head, onChest = s.obj===s.e.torso;
+  if(onHead) addMark(s.e, s.e.skull, s.e.face, s.obj.position.clone(), wound, pick(cutMats), .035);
+  if(onChest) addMark(s.e, s.e.torso.children[0], s.e.torso,
+    new THREE.Line3(s.e.pts.hip.p, s.e.pts.neck.p).closestPointToPoint(wound, true, V()), wound, pick(cutMats), .05);
+  if(blood) for(let i=0;i<8;i++) drop(wound, V(Math.random()-.5, Math.random()*.4, Math.random()-.5), .3+Math.random()*.6);
+  sfx(160,.1,'sine',.2);
+}
+// ---------- slashing ----------
+const slashMats = Array.from({length:3}, () => markMat(c => {
+  const wob = () => 256 + (Math.random()-.5)*22;
+  const line = (colour, thick) => {
+    c.fillStyle = colour; c.beginPath(); c.moveTo(40,256);
+    c.quadraticCurveTo(256, wob()-thick, 472,256); c.quadraticCurveTo(256, wob()+thick, 40,256); c.fill();
+  };
+  line('rgba(150,30,30,.55)', 150); line('rgba(110,6,8,.95)', 75); line('rgba(45,0,2,1)', 28);
+}));
+function checkSlash(p, dt){
+  p.slashCool = (p.slashCool ?? 0) - dt;
+  if(!p.held || p.stuck || !isBlade(p) || p.slashCool > 0) return;
+  p.mesh.updateMatrixWorld(true);
+  const axis = V(0,1,0).applyQuaternion(p.mesh.quaternion);
+  // only the sideways part of the swing cuts; pushing point first is a stab
+  const swipe = p.tipVel.clone().addScaledVector(axis, -p.tipVel.dot(axis));
+  if(swipe.length() < 1.4 || swipe.length() > 30) return;
+  stabRay.set(p.mesh.position, axis); stabRay.far = p.len + .03;
+  for(const e of enemies){
+    if(e.pts.hip.p.distanceTo(p.tip) > 1.4 && e.pts.head.p.distanceTo(p.tip) > .6) continue;
+    e.group.updateMatrixWorld(true);
+    for(const hit of stabRay.intersectObject(e.group, true)){
+      const a = anchorOf(e, hit.object);
+      if(!a) continue;
+      p.slashCool = .22;
+      const bone = e.bones.find(b => b.m===a.obj);
+      let mesh, parent, centre;
+      if(a.obj===e.head){ mesh = e.skull; parent = e.face; centre = e.head.position.clone(); }
+      else if(a.obj===e.torso){ mesh = e.torso.children[0]; parent = e.torso;
+        centre = new THREE.Line3(e.pts.hip.p, e.pts.neck.p).closestPointToPoint(hit.point, true, V()); }
+      else { mesh = parent = bone.m;
+        centre = new THREE.Line3(bone.a.p, bone.b.p).closestPointToPoint(hit.point, true, V()); }
+      const length = Math.min(.17, .07 + swipe.length()*.025) * (a.obj===e.head ? .6 : 1);
+      addMark(e, mesh, parent, centre, hit.point, pick(slashMats), length, swipe);
+      damage(e, a.key, Math.min(16, swipe.length()*4), swipe.clone().multiplyScalar(.008), 'SLASH!');
+      if(blood) for(let i=0;i<7;i++)
+        drop(hit.point, swipe.clone().multiplyScalar(.2+Math.random()*.3)
+          .add(V(Math.random()-.5, Math.random()-.3, Math.random()-.5)), .25+Math.random()*.5);
+      sfx(1800,.09,'sawtooth',.08); buzz(p.held,.6,50);
+      return;
+    }
+  }
+}
 function punchLabel(e, part, vel, speed, h){
   const hand = (h.source?.handedness ?? (h.i ? 'right' : 'left')).toUpperCase();
   const sideways = vel.x*Math.cos(e.yaw) - vel.z*Math.sin(e.yaw);
@@ -1742,11 +2045,8 @@ function strike(point, vel, power, slot, h){
     impulse.clampLength(0,.3);
     damage(e, best, dmg, impulse, h ? punchLabel(e, best, vel, speed, h) : '');
     if(best==='head'){ react(e, vel, speed, heavy); if(heavy) dent(e, point); }
-    if(heavy) markHit(e, best, point);
     const blade = h ? h.held && (WEAPONS[h.held.kind].sharp || h.held.broken) : false;
-    if(blade && best==='head') addMark(e, e.skull, e.face, e.head.getWorldPosition(V()), point, pick(cutMats), .05);
-    if(blade && (best==='neck' || best==='hip')) addMark(e, e.torso.children[0], e.torso,
-      new THREE.Line3(e.pts.hip.p, e.pts.neck.p).closestPointToPoint(point, true, V()), point, pick(cutMats), .09);
+    if(heavy && !blade) markHit(e, best, point);
     if(blade && blood) for(let i=0;i<5;i++) drop(point, V(Math.random()-.5, Math.random()*.5, Math.random()-.5), .3+Math.random()*.5);
     if(slot>=0) e.hitCd[slot] = .28;
     if(h) buzz(h, speed/6, 60);
@@ -1860,9 +2160,11 @@ function updateHand(h, dt, xr){
 const W_ = p => WEAPONS[p.kind];
 function updateProp(p, dt){
   const m = p.mesh;
+  if(p.stuck) return;
   if(p.held && W_(p).gun){
     m.position.copy(p.held.pos);
     (renderer.xr.isPresenting ? p.held.ctrl : camera).getWorldQuaternion(m.quaternion);
+    if(p.gripAt) m.position.sub(p.gripAt.clone().applyQuaternion(m.quaternion));
     return;
   }
   if(p.held && p.kind==='knuckles'){
@@ -1876,6 +2178,7 @@ function updateProp(p, dt){
     // point the weapon up and forward out of the fist
     m.quaternion.copy(p.held.mesh.quaternion).multiply(
       new THREE.Quaternion().setFromAxisAngle(V(1,0,0), -Math.PI/3));
+    if(p.gripAt) m.position.sub(p.gripAt.clone().applyQuaternion(m.quaternion));
   } else if(p.flying){
     p.vel.y -= 9.8*dt*timeScale;
     m.position.addScaledVector(p.vel, dt*timeScale);
@@ -1906,6 +2209,7 @@ const SPAWN = [
   ...Object.keys(WEAPONS).filter(k => !WEAPONS[k].hidden).map(k => [WEAPONS[k].name, () => spawnWeapon(k)]),
   ['Clear NPCs', () => { clearEnemies(); waveDelay = 3; }],
   ['Clear weapons', () => { hands.forEach(h => h.held = null); props.splice(0).forEach(p => scene.remove(p.mesh)); }],
+  ['MAPS', () => { page = 'maps'; }],
   ['SETTINGS', () => { page = 'settings'; }]
 ];
 const SETTINGS = [
@@ -1914,7 +2218,13 @@ const SETTINGS = [
   [() => 'Waves: '+onOff(waves), () => { waves = !waves; }],
   ['BACK', () => { page = 'spawn'; }]
 ];
-const items = () => (page==='spawn' ? SPAWN : SETTINGS)
+function setMap(m){
+  map.group.visible = false; map = m; map.group.visible = true;
+  restart(); say(m.name, 2);
+}
+const MAP_PAGE = [...MAPS.map(m => [() => (m===map ? '> ' : '')+m.name, () => { setMap(m); menu.visible = false; }]),
+  ['BACK', () => { page = 'spawn'; }]];
+const items = () => (page==='spawn' ? SPAWN : page==='maps' ? MAP_PAGE : SETTINGS)
   .map(([label, run]) => [typeof label==='function' ? label() : label, run]);
 const COLS = 4, ROWS = Math.ceil(SPAWN.length/COLS);
 const menuCanvas = document.createElement('canvas'); menuCanvas.width = 1024; menuCanvas.height = ROWS*128+96;
@@ -1986,7 +2296,7 @@ function updateMenu(xr){
   c.clearRect(0,0,1024,menuCanvas.height);
   c.fillStyle = '#0c0e16ee'; c.fillRect(0,0,1024,menuCanvas.height);
   c.textAlign = 'center'; c.textBaseline = 'middle';
-  c.fillStyle = '#ffd24a'; c.font = 'bold 48px sans-serif'; c.fillText(page==='spawn' ? 'SPAWN MENU' : 'SETTINGS', 512, 48);
+  c.fillStyle = '#ffd24a'; c.font = 'bold 48px sans-serif'; c.fillText(page==='spawn' ? 'SPAWN MENU' : page==='maps' ? 'MAPS' : 'SETTINGS', 512, 48);
   list.forEach(([label],i) => {
     const x = (i%COLS)*256, y = 96+Math.floor(i/COLS)*128;
     c.fillStyle = i===hover ? '#3a6ea5' : '#232838'; c.fillRect(x+8,y+8,240,112);
@@ -2007,13 +2317,14 @@ renderer.setAnimationLoop(() => {
   rig.updateMatrixWorld(true);
   camera.getWorldPosition(head);
   hands.forEach(h => updateHand(h, dt, xr));
-  props.forEach(p => { updateProp(p, dt); checkBottle(p); });
+  props.forEach(p => { updateProp(p, dt); checkStab(p); checkSlash(p, dt); checkBottle(p); });
   updateShards(dt*timeScale);
   updateMenu(xr);
   const keep = timeScale;
   if(menu.visible) timeScale = 0;
   enemies.forEach(e => updateEnemy(e, menu.visible ? .0001 : dt));
   timeScale = keep;
+  props.forEach(p => followStuck(p, menu.visible ? 0 : dt*timeScale));
   if(!menu.visible) collideBodies();
   for(let i=enemies.length-1;i>=0;i--){
     if(enemies[i].down > 6){ scene.remove(enemies[i].group); enemies.splice(i,1); }
@@ -2024,7 +2335,7 @@ renderer.setAnimationLoop(() => {
   }
   if(messageT > 0){ messageT -= dt; if(messageT <= 0) message = ''; }
   flash = Math.max(0, flash-dt);
-  scene.background.setHex(flash>0 || player.dead ? 0x550808 : 0x10121a);
+  scene.background.setHex(flash>0 || player.dead ? 0x550808 : map.sky);
   scene.fog.color.copy(scene.background);
   updateEffects(dt*timeScale);
   updateSmears();
